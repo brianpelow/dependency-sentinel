@@ -59,7 +59,7 @@ Outputs land in `out/` as `sentinel.report.json` (the async-event payload) and `
 **Local daemon** -- for an always-on service:
 
 ```bash
-uv pip install "dependency-sentinel[daemon]"
+uv pip install "dependency-sentinel[daemon] @ git+https://github.com/brianpelow/dependency-sentinel"
 python -c "from sentinel.schedulers.daemon import run_daemon; run_daemon(owner='my-org', cron='0 6 * * *')"
 ```
 
