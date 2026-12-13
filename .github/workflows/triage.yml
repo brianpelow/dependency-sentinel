@@ -11,11 +11,20 @@ on:
 
 permissions:
   contents: write
+  actions: write  # lets the workflow renew its own schedule
 
 jobs:
   triage:
     runs-on: ubuntu-latest
     steps:
+      # GitHub disables a scheduled workflow after 60 days without repository
+      # activity. This workflow commits only when its output changes, so it can
+      # go quiet for that long. Re-enabling it through the API restarts the
+      # 60-day count on every run.
+      - name: Keep this schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable triage.yml --repo "${{ github.repository }}"
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
         with:
@@ -34,8 +43,8 @@ jobs:
             --out-dir out
       - name: Commit report and state
         run: |
-          git config user.name "dependency-sentinel"
-          git config user.email "actions@github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add out/ state/ || true
           if git diff --staged --quiet; then
             echo "No changes to commit."
