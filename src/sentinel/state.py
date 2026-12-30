@@ -19,17 +19,31 @@ from pathlib import Path
 
 from sentinel.models import TriageReport
 
+_RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
 
 def _fingerprint(report: TriageReport) -> dict[str, dict]:
-    """A compact per-dependency snapshot: risk level and advisory ids."""
+    """A compact per-dependency snapshot: risk level and advisory ids.
+
+    A package present at several versions is recorded once, at its highest risk and
+    with every version's advisories. Entries whose advisories were not checked are
+    marked, so an outage is never compared as if it were an all-clear."""
     fp: dict[str, dict] = {}
     for a in report.assessments:
-        fp[a.dependency.key()] = {
+        key = a.dependency.key()
+        entry = fp.setdefault(key, {
             "risk": a.risk.value,
-            "advisories": sorted(adv.advisory_id for adv in a.advisories),
+            "advisories": [],
             "name": a.dependency.name,
             "ecosystem": a.dependency.ecosystem.value,
-        }
+        })
+        entry["advisories"] = sorted(
+            set(entry["advisories"]) | {adv.advisory_id for adv in a.advisories}
+        )
+        if _RISK_ORDER[a.risk.value] > _RISK_ORDER[entry["risk"]]:
+            entry["risk"] = a.risk.value
+        if not a.advisories_ok:
+            entry["unchecked"] = True
     return fp
 
 
@@ -66,8 +80,6 @@ class Delta:
         }
 
 
-_RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
-
 
 def compute_delta(previous: dict | None, report: TriageReport) -> Delta:
     """Diff the current report against a previous fingerprint."""
@@ -87,6 +99,8 @@ def compute_delta(previous: dict | None, report: TriageReport) -> Delta:
     for key in sorted(curr_keys & prev_keys):
         prev = previous[key]
         curr = current[key]
+        if prev.get("unchecked") or curr.get("unchecked"):
+            continue  # one side was not checked, so there is nothing to compare
 
         prev_advs = set(prev.get("advisories", []))
         curr_advs = set(curr.get("advisories", []))
@@ -120,4 +134,10 @@ class StateStore:
     def save(self, report: TriageReport) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fp = _fingerprint(report)
+        # Keep the last checked result through an outage. Saving the unchecked one
+        # would report every existing advisory as new once OSV is back.
+        previous = self.load() or {}
+        for key, entry in fp.items():
+            if entry.get("unchecked") and key in previous:
+                fp[key] = previous[key]
         self._path.write_text(json.dumps(fp, sort_keys=True, indent=2), encoding="utf-8")

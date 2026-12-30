@@ -16,6 +16,8 @@ the report can say security data was unavailable for that dependency.
 
 from __future__ import annotations
 
+import re
+
 import httpx
 
 from sentinel.models import Advisory, Dependency, Ecosystem, Severity
@@ -62,28 +64,53 @@ def _severity_from(vuln: dict) -> Severity:
     return mapping.get(label, Severity.UNKNOWN)
 
 
-def _fixed_version(vuln: dict, ecosystem_name: str, package: str) -> str:
-    """Find the first fixed version in the affected ranges, if any."""
+def _same_package(a: str, b: str, ecosystem_name: str) -> bool:
+    if ecosystem_name == "PyPI":  # PEP 503: case, "-", "_" and "." do not distinguish names
+        return re.sub(r"[-_.]+", "-", a).lower() == re.sub(r"[-_.]+", "-", b).lower()
+    return a == b
+
+
+def _ranges(vuln: dict, ecosystem_name: str, package: str) -> list[tuple[str, str]]:
+    """(introduced, fixed) version pairs for this package.
+
+    GIT ranges are skipped: their events are commit hashes, not versions, and
+    PyPI advisories often list one first."""
+    out: list[tuple[str, str]] = []
     for affected in vuln.get("affected", []):
         pkg = affected.get("package", {})
-        if pkg.get("ecosystem") != ecosystem_name or pkg.get("name") != package:
+        if pkg.get("ecosystem") != ecosystem_name or not _same_package(
+            pkg.get("name", ""), package, ecosystem_name
+        ):
             continue
         for rng in affected.get("ranges", []):
+            if rng.get("type") == "GIT":
+                continue
+            intro = "0"
+            open_range = False
             for event in rng.get("events", []):
-                if "fixed" in event:
-                    return event["fixed"]
-    return ""
+                if "introduced" in event:
+                    intro, open_range = event["introduced"], True
+                elif "fixed" in event:
+                    out.append((intro, event["fixed"]))
+                    open_range = False
+            if open_range:
+                out.append((intro, ""))
+    return out
 
 
-def _affected_range(vuln: dict) -> str:
-    """A compact human string of the affected range, for the report."""
-    for affected in vuln.get("affected", []):
-        for rng in affected.get("ranges", []):
-            events = rng.get("events", [])
-            intro = next((e["introduced"] for e in events if "introduced" in e), "0")
-            fixed = next((e["fixed"] for e in events if "fixed" in e), "")
-            return f">={intro}" + (f", <{fixed}" if fixed else "")
-    return "see advisory"
+def _version_key(version: str) -> tuple[int, ...]:
+    """Release numbers only, enough to order the versions in one advisory."""
+    return tuple(int(n) for n in re.findall(r"\d+", re.split(r"[-+a-zA-Z]", version, maxsplit=1)[0]))
+
+
+def _matching_range(ranges: list[tuple[str, str]], installed: str) -> tuple[str, str] | None:
+    """The range that holds the installed version, else the first one."""
+    if installed:
+        here = _version_key(installed)
+        for intro, fixed in ranges:
+            if _version_key(intro) <= here and (not fixed or here < _version_key(fixed)):
+                return intro, fixed
+    return ranges[0] if ranges else None
 
 
 def query(dep: Dependency, http: object | None = None) -> list[Advisory]:
@@ -108,13 +135,16 @@ def query(dep: Dependency, http: object | None = None) -> list[Advisory]:
 
     advisories: list[Advisory] = []
     for vuln in data.get("vulns", []):
+        match = _matching_range(_ranges(vuln, ecosystem_name, dep.name), dep.pinned_version)
+        intro, fixed = match or ("", "")
+        affected = f">={intro}" + (f", <{fixed}" if fixed else "") if match else "see advisory"
         advisories.append(
             Advisory(
                 advisory_id=vuln.get("id", "UNKNOWN"),
                 severity=_severity_from(vuln),
                 summary=(vuln.get("summary") or vuln.get("details", ""))[:200],
-                affected_range=_affected_range(vuln),
-                fixed_version=_fixed_version(vuln, ecosystem_name, dep.name),
+                affected_range=affected,
+                fixed_version=fixed,
             )
         )
 

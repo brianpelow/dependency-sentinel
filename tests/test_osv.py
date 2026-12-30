@@ -60,3 +60,25 @@ def test_osv_unreachable_raises_not_silent():
     """A network failure must raise, never return an empty (false all-clear) list."""
     with pytest.raises(OSVUnavailable):
         query(dep(), FakeHTTP(raise_exc=RuntimeError("timeout")))
+
+
+def test_commit_hashes_are_never_a_fixed_version():
+    d = dep()
+    resp = {"vulns": [{"id": "PYSEC-1", "affected": [{
+        "package": {"ecosystem": "PyPI", "name": d.name.upper()},
+        "ranges": [
+            {"type": "GIT", "events": [{"introduced": "0"}, {"fixed": "a" * 40}]},
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.4.2"}]},
+        ]}]}]}
+    assert query(d, FakeHTTP(resp))[0].fixed_version == "1.4.2"
+
+
+def test_fixed_version_comes_from_the_range_that_holds_the_installed_one():
+    d = Dependency("pkg", Ecosystem.PYPI, "==3.1.0", "3.1.0")
+    resp = {"vulns": [{"id": "X", "affected": [{
+        "package": {"ecosystem": "PyPI", "name": "pkg"},
+        "ranges": [{"type": "ECOSYSTEM", "events": [
+            {"introduced": "2.0"}, {"fixed": "2.9.1"}, {"introduced": "3.0"}, {"fixed": "3.1.4"},
+        ]}]}]}]}
+    adv = query(d, FakeHTTP(resp))[0]
+    assert (adv.fixed_version, adv.affected_range) == ("3.1.4", ">=3.0, <3.1.4")

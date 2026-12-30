@@ -51,7 +51,10 @@ def to_markdown(report: TriageReport, delta: Delta) -> str:
         lines.append("First run. No previous state to compare against; everything below is baseline.")
         lines.append("")
     elif not delta.has_changes:
-        lines.append("No changes since the previous run. No new advisories, no risk changes.")
+        if any(not a.advisories_ok for a in report.assessments):
+            lines.append("No changes found, but some advisories could not be checked this run.")
+        else:
+            lines.append("No changes since the previous run. No new advisories, no risk changes.")
         lines.append("")
     else:
         if delta.new_advisories:
@@ -86,6 +89,9 @@ def to_markdown(report: TriageReport, delta: Delta) -> str:
     for level in ("critical", "high", "medium", "low", "none"):
         if counts.get(level):
             lines.append(f"- {level.capitalize()}: {counts[level]}")
+    unchecked = sum(1 for a in report.assessments if not a.advisories_ok)
+    if unchecked:
+        lines.append(f"- **Advisories not checked: {unchecked}.** Treat these as unknown, not clear")
     if report.errors:
         lines.append(f"- Errors during run: {len(report.errors)}")
     lines.append("")

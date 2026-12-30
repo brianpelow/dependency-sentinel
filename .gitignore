@@ -8,3 +8,4 @@ __pycache__/
 state/
 *.report.json
 *.report.md
+.env.*

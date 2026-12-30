@@ -22,11 +22,9 @@ import httpx
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-DEFAULT_MODEL_CHAIN: tuple[str, ...] = (
-    "qwen/qwen3-coder:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "openrouter/free",
-)
+# Named free models are withdrawn without notice, and both that were listed here
+# have left the free tier. The router picks from whatever is free now.
+DEFAULT_MODEL_CHAIN: tuple[str, ...] = ("openrouter/free",)
 
 SYSTEM_PROMPT = (
     "You are a senior engineer writing a brief, practical dependency upgrade note. "

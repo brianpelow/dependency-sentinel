@@ -22,22 +22,25 @@ from sentinel.models import RiskLevel
 from sentinel.state import StateStore
 
 
-def _gather(args) -> tuple[list, str]:
-    """Return (manifests, scan_target_label) from the chosen source."""
+def _gather(args) -> tuple[list, str, list[str]]:
+    """Return (manifests, scan_target_label, discovery_errors) from the chosen source."""
     if args.github:
         token = os.environ.get("GITHUB_TOKEN", "")
         client = GitHubClient(token=token)
-        return from_github(args.github, client), f"github:{args.github}"
+        manifests = from_github(args.github, client)
+        return manifests, f"github:{args.github}", client.errors
     if args.local:
-        return from_local(args.local), f"local:{args.local}"
+        return from_local(args.local), f"local:{args.local}", []
     raise SystemExit("Specify a scan target: --github OWNER or --local PATH")
 
 
 def _run(args) -> int:
-    manifests, target = _gather(args)
+    manifests, target, discovery_errors = _gather(args)
     if not manifests:
         print(f"No manifests found for {target}", file=sys.stderr)
-        return 0
+        for error in discovery_errors:
+            print(f"  {error}", file=sys.stderr)
+        return 1 if discovery_errors else 0
 
     offline = args.offline
     llm = None if (offline or args.no_llm) else LLMClient()
@@ -47,6 +50,7 @@ def _run(args) -> int:
         offline=offline,
         narrate_from_risk=RiskLevel.HIGH,
         llm=llm,
+        discovery_errors=discovery_errors,
     )
 
     store = StateStore(Path(args.state))
@@ -73,9 +77,18 @@ def _run(args) -> int:
         print("  no changes since last run")
     print(f"Reports written to {json_path} and {md_path}")
 
-    # Exit non-zero if critical risk is present, so CI/cron can gate on it.
+    unchecked = sum(1 for a in report.assessments if not a.advisories_ok)
+    if unchecked:
+        print(f"  advisories NOT checked for {unchecked} dependencies")
+
+    # Exit non-zero if critical risk is present, so CI/cron can gate on it. A gate
+    # that could not look must not pass, so unchecked advisories fail it too.
     if args.fail_on_critical and crit > 0:
         return 2
+    if args.fail_on_critical and (unchecked or discovery_errors):
+        print("Gate not evaluated: some dependencies or repos could not be checked.",
+              file=sys.stderr)
+        return 3
     return 0
 
 
@@ -102,7 +115,8 @@ def main() -> int:
     run_p.add_argument("--state", default="state/sentinel.state.json", help="State file path.")
     run_p.add_argument("--out-dir", default="out", help="Where to write reports.")
     run_p.add_argument("--fail-on-critical", action="store_true",
-                       help="Exit non-zero if any critical-risk dependency is found.")
+                       help="Exit 2 if any critical-risk dependency is found, or 3 if some could "
+                            "not be checked.")
 
     posture_p = sub.add_parser("posture", help="Show the network egress and secret posture.")
     posture_p.add_argument("--offline", action="store_true")

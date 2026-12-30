@@ -17,7 +17,7 @@ report.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sentinel import osv
@@ -55,6 +55,8 @@ class EngineConfig:
     narrate_from_risk: RiskLevel = RiskLevel.HIGH  # narrate items at or above this
     http: object | None = None      # injected transport for registry + OSV
     llm: LLMClient | None = None    # injected LLM client
+    # Repos or files discovery could not read, so the report can name them.
+    discovery_errors: list[str] = field(default_factory=list)
 
 
 _RISK_ORDER = {
@@ -93,12 +95,15 @@ def run(manifests: list[ManifestFile], config: EngineConfig) -> TriageReport:
     deps, parse_errors = _parse_all(manifests)
     report.errors.extend(parse_errors)
 
-    # Deduplicate by key, keeping the first occurrence (stable).
-    seen: set[str] = set()
+    # Deduplicate by package and version, keeping the first occurrence (stable).
+    # Two repos on different versions of one package are two different risks:
+    # collapsing them on the name alone would hide the older one.
+    seen: set[tuple[str, str]] = set()
     unique = []
     for d in deps:
-        if d.key() not in seen:
-            seen.add(d.key())
+        identity = (d.key(), d.pinned_version or d.declared_spec)
+        if identity not in seen:
+            seen.add(identity)
             unique.append(d)
 
     for dep in unique:
@@ -109,8 +114,10 @@ def run(manifests: list[ManifestFile], config: EngineConfig) -> TriageReport:
             try:
                 assessment.advisories = osv.query(dep, config.http)
             except osv.OSVUnavailable as exc:
+                assessment.advisories_ok = False
                 report.errors.append(f"OSV unavailable for {dep.name}: {exc}")
         else:
+            assessment.advisories_ok = False
             assessment.facts.fetch_ok = False
             assessment.facts.fetch_note = "offline mode"
 
@@ -150,6 +157,7 @@ def run_with_delta(
     """Run triage, compute the delta against saved state, and persist new state."""
     previous = store.load()
     report = run(manifests, config)
+    report.errors[:0] = config.discovery_errors
     delta = compute_delta(previous, report)
     store.save(report)
     return report, delta
