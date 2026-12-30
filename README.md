@@ -22,7 +22,7 @@ It is built to run on a schedule and report the **delta**: "3 new advisories and
 
 **Security is deterministic.** Advisories come only from OSV.dev. The risk engine imposes a security floor a known critical advisory sets risk to critical, and being otherwise up to date cannot lower it. A vulnerability is not something a probabilistic model should be able to talk you out of.
 
-**It degrades on every axis.** No LLM key means no narrative but a complete risk report. Offline mode skips all network and runs on local manifests. A registry timeout marks one dependency's currency unknown and the run continues. OSV being unreachable records a security-data gap rather than a false all-clear.
+**It degrades on every axis.** No LLM key means no narrative but a complete risk report. Offline mode skips all network and runs on local manifests. A registry timeout marks one dependency's currency unknown and the run continues. OSV being unreachable marks those dependencies "not checked", sets their risk to at least low, and keeps the last checked result for the next comparison. `--fail-on-critical` exits 3 when anything could not be checked, because a gate that could not look should not pass.
 
 **The engine is transport-agnostic.** It knows nothing about scheduling. Two thin shells drive it: a GitHub Actions cron and an APScheduler daemon. That is what makes it a real async event source rather than a script.
 

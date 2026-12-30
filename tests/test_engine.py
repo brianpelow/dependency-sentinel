@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from sentinel.engine import EngineConfig, ManifestFile, run
+from sentinel.engine import EngineConfig, ManifestFile, run, run_with_delta
+from sentinel.state import StateStore
 
 
 class FakeHTTP:
@@ -69,3 +70,37 @@ def test_report_serializes_to_dict():
     assert "summary" in d
     assert "assessments" in d
     assert d["offline"] is True
+
+
+class OSVDown(FakeHTTP):
+    def post(self, url, json=None):
+        raise RuntimeError("503")
+
+
+def test_osv_outage_is_unknown_not_clear():
+    manifests = [ManifestFile("requirements.txt", "somepkg==2.0.0", "req.txt")]
+    report = run(manifests, EngineConfig(scan_target="t", http=OSVDown()))
+    a = report.assessments[0]
+    assert a.advisories_ok is False
+    assert a.risk.value == "low"
+    assert "not checked" in a.risk_reasons[0]
+    assert "no known advisories" not in " ".join(a.risk_reasons)
+
+
+def test_two_versions_of_one_package_are_both_assessed():
+    manifests = [
+        ManifestFile("requirements.txt", "vulnpkg==2.0.0", "a/req.txt"),
+        ManifestFile("requirements.txt", "vulnpkg==1.0.0", "b/req.txt"),
+    ]
+    report = run(manifests, EngineConfig(scan_target="t", offline=True))
+    assert [a.dependency.pinned_version for a in report.assessments] == ["2.0.0", "1.0.0"]
+
+
+def test_outage_does_not_replay_old_advisories_as_new(tmp_path):
+    manifests = [ManifestFile("requirements.txt", "vulnpkg==1.0.0", "req.txt")]
+    store = StateStore(tmp_path / "s.json")
+    run_with_delta(manifests, EngineConfig(http=FakeHTTP()), store)
+    _, during = run_with_delta(manifests, EngineConfig(http=OSVDown()), store)
+    _, after = run_with_delta(manifests, EngineConfig(http=FakeHTTP()), store)
+    assert not during.has_changes
+    assert not after.has_changes

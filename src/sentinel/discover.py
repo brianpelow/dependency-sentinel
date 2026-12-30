@@ -38,7 +38,7 @@ def from_local(root: str | Path) -> list[ManifestFile]:
     for path in root.rglob("*"):
         if path.name in names and path.is_file():
             # Skip vendored/virtual dirs that would produce noise.
-            parts = set(path.parts)
+            parts = set(path.relative_to(root).parts)
             if parts & {"node_modules", ".venv", "venv", "site-packages", ".git"}:
                 continue
             try:
@@ -70,6 +70,8 @@ class GitHubClient:
     def __init__(self, token: str | None = None, http: object | None = None) -> None:
         self._token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
         self._http = http
+        # What could not be read. A repo missing from a report must be visible.
+        self.errors: list[str] = []
 
     def _get(self, url: str, params: dict | None = None):
         if self._http is not None:
@@ -106,8 +108,11 @@ class GitHubClient:
                 f"{GITHUB_API}/repos/{owner}/{repo}/git/trees/HEAD",
                 params={"recursive": "1"},
             )
-        except Exception:
+        except Exception as exc:
+            self.errors.append(f"Could not list files in {owner}/{repo}: {str(exc)[:80]}")
             return manifests
+        if tree.get("truncated"):
+            self.errors.append(f"File list for {owner}/{repo} was truncated; manifests may be missing")
 
         names = set(known_manifest_names())
         for entry in tree.get("tree", []):
@@ -120,7 +125,9 @@ class GitHubClient:
             if any(part in path for part in ("node_modules/", ".venv/", "site-packages/")):
                 continue
             content = self._read_blob(owner, repo, entry.get("sha", ""))
-            if content is not None:
+            if content is None:
+                self.errors.append(f"Could not read {repo}/{path}")
+            else:
                 manifests.append(
                     ManifestFile(filename=filename, content=content, path=f"{repo}/{path}")
                 )

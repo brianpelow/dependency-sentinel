@@ -108,6 +108,9 @@ class DependencyAssessment:
     dependency: Dependency
     facts: RegistryFacts = field(default_factory=RegistryFacts)
     advisories: list[Advisory] = field(default_factory=list)
+    # False when OSV was not asked or did not answer. An empty advisory list then
+    # means "not checked", never "none known".
+    advisories_ok: bool = True
     risk: RiskLevel = RiskLevel.NONE
     risk_reasons: list[str] = field(default_factory=list)
     narrative: str = ""  # optional LLM migration note; never load-bearing
@@ -130,6 +133,7 @@ class DependencyAssessment:
             "versions_behind": self.facts.versions_behind,
             "is_yanked": self.facts.is_yanked,
             "registry_ok": self.facts.fetch_ok,
+            "advisories_ok": self.advisories_ok,
             "advisories": [a.to_dict() for a in self.advisories],
             "risk": self.risk.value,
             "risk_reasons": self.risk_reasons,
@@ -173,6 +177,7 @@ class TriageReport:
                 "total_dependencies": len(self.assessments),
                 "by_risk": self.by_risk,
                 "with_advisories": sum(1 for a in self.assessments if a.advisories),
+                "advisories_not_checked": sum(1 for a in self.assessments if not a.advisories_ok),
                 "errors": len(self.errors),
             },
             "assessments": [a.to_dict() for a in self.assessments],

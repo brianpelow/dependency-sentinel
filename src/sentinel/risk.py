@@ -106,6 +106,11 @@ def assess_risk(assessment: DependencyAssessment) -> DependencyAssessment:
     overall = _max_level(sec_level, stale_level)
 
     reasons = sec_reasons + stale_reasons
+    if assessment.advisories and not assessment.dependency.pinned_version:
+        reasons.append("Version is not pinned; some advisories may not apply to what is installed")
+    if not assessment.advisories_ok:
+        overall = _max_level(overall, RiskLevel.LOW)
+        reasons.insert(0, "Advisory data unavailable; known vulnerabilities were not checked")
     if not reasons:
         reasons = ["Up to date, no known advisories"]
 
